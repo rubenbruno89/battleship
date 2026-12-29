@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Battleship - Batalha Naval</title>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@700&family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#071423;--panel:#0f2238;--line:#24486b;--sea:#0b2c4a;--text:#e8f4ff;--soft:#8fb3d1;--accent:#27d3f5;--hit:#ff5d5d;--ship:#8aa4bd;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(1200px 600px at 50% -10%,#123a5e,var(--bg) 70%) fixed var(--bg);color:var(--text);font:16px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif}
+h1{font:700 clamp(2.4rem,9vw,4.2rem)/1.1 "Chakra Petch",sans-serif;letter-spacing:.04em;margin:0;text-shadow:0 0 24px #27d3f566}h2{font-size:1.05rem;margin:0 0 8px}
+main{max-width:1180px;margin:auto;padding:16px}.hide{display:none!important}
+button,input,select{font:inherit;padding:10px 16px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text)}
+button{cursor:pointer;font-weight:700}button.go{background:var(--accent);border-color:var(--accent);color:#04121f}button.sel{background:#1b4a70;border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+#home{max-width:480px;margin:5vh auto}#home input,#home select{width:100%;margin:4px 0}
+#status{font-size:1.15rem;font-weight:700;padding:12px 16px;border-radius:12px;background:var(--panel);border:1px solid var(--accent)}
+.layout{display:grid;gap:18px;grid-template-columns:1fr 1fr 290px}
+@media(max-width:980px){.layout{grid-template-columns:1fr 1fr}.chat{grid-column:1/-1}}@media(max-width:660px){.layout{grid-template-columns:1fr}}
+.grid{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;padding:8px;background:var(--panel);border:1px solid var(--line);border-radius:14px;max-width:430px}
+.grid button{aspect-ratio:1;padding:0;border:0;border-radius:5px;background:var(--sea);opacity:1;color:#fff;min-width:0}
+.grid .ship{background:var(--ship)}.grid .miss{background:radial-gradient(circle,var(--soft) 18%,var(--sea) 22%)}
+.grid .hit{background:var(--hit);box-shadow:0 0 10px var(--hit)}.grid .hit::after{content:"✕"}.grid .sunk{background:#8d1f35}.grid .sunk::after{content:"✕"}
+.grid button:not(:disabled):hover{background-color:var(--accent)}
+#log{height:300px;overflow-y:auto;overflow-wrap:anywhere}#log p{margin:4px 0}#log .sys{font-style:italic;color:var(--soft)}
+#say{flex:1;min-width:0}
+</style></head><body><main>
+<h1>Battleship</h1>
+<section id="home">
+  <p id="intro">Batalha naval a dois, com conversa ao vivo.</p>
+  <input id="name" maxlength="20" placeholder="Seu nome">
+  <div id="newBox"><select id="timer"><option value="0">Sem tempo por turno</option><option value="30">30 segundos por turno</option><option value="60">60 segundos por turno</option><option value="90">90 segundos por turno</option></select>
+    <div class="row"><button class="go" id="create">Criar sala</button></div>
+    <div class="row"><input id="code" maxlength="6" placeholder="Código da sala"><button id="enter">Entrar com código</button></div></div>
+  <div class="row"><button class="go hide" id="join">Entrar na partida</button></div>
+  <div class="panel"><h2>Histórico de partidas</h2><div id="history"></div></div>
+</section>
+<section id="game" class="hide">
+  <div class="row"><b id="room"></b><button id="copy">Copiar link</button><button id="share">Compartilhar</button><button id="short">Encurtar link</button><button id="new">Nova partida</button></div>
+  <div id="status" aria-live="polite"></div>
+  <div class="row" id="score"></div>
+  <div class="row hide" id="tools"></div>
+  <div class="layout">
+    <div><h2 id="myTitle"></h2><div class="grid" id="my"></div><p id="myInfo"></p></div>
+    <div><h2 id="opTitle"></h2><div class="grid" id="op"></div><p id="opInfo"></p></div>
+    <div class="panel chat"><h2>Conversa</h2><div id="log"></div><form class="row" id="form"><input id="say" maxlength="300" placeholder="Mensagem"><button class="go">Enviar</button></form></div>
+  </div>
+</section>
+</main><script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), SIZES=[5,4,3,3,2], NAMES=['Porta-aviões','Encouraçado','Cruzador','Submarino','Contratorpedeiro'];
+let code=(new URLSearchParams(location.search).get('sala')||'').toUpperCase(), token, S, stream, link='', draft=Array(5).fill(null), sel=0, horiz=true, deadline=null, round=0;
+const get=(s,k)=>{try{return window[s].getItem(k)}catch{return null}}, put=(s,k,v)=>{try{window[s].setItem(k,v)}catch{}};
+const oops=e=>alert(e.message||'Sem conexão. Tente de novo.');
+const el=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e};
+
+function showHistory(){const h=JSON.parse(get('localStorage','abus-h')||'[]');
+  $('history').replaceChildren(...(h.length?h.map(x=>el('div',`${x.date}: ${x.win?'vitória':'derrota'} contra ${x.vs}`)):[el('div','Suas partidas aparecerão aqui.')]));
+  if(h.length)$('history').prepend(el('b',`${h.filter(x=>x.win).length} vitórias, ${h.filter(x=>!x.win).length} derrotas`))}
+function record(){const key=code+'-'+S.round, h=JSON.parse(get('localStorage','abus-h')||'[]');if(h.some(x=>x.key===key))return;
+  h.unshift({key,win:S.winner===S.you,vs:S.players[1-S.you].name,date:new Date().toLocaleDateString('pt-BR')});put('localStorage','abus-h',JSON.stringify(h.slice(0,30)))}
+
+const SHIPS=NAMES.map((n,i)=>[n,SIZES[i]]);
+let R, peer, conn, online=false, retry, seen=0;
+const rnd=n=>crypto.getRandomValues(new Uint32Array(1))[0]%n;
+const hex=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),x=>x.toString(16).padStart(2,'0')).join('');
+const clean=(s,n)=>String(s??'').trim().slice(0,n);
+const player=name=>({token:hex(),name:clean(name,20)||'Marujo',ships:null,shots:new Set(),conns:new Set(),wins:0,losses:0,rematch:false});
+const base=location.href.split(/[?#]/)[0], peerId=()=>'abuschat-'+code;
+const sys = (r, text) => chat(r, null, text);
+function chat(r, from, text) { r.chat.push({ from, text, at: Date.now() }); if (r.chat.length > 100) r.chat.shift(); }
+const sunk = (ship, shots) => ship.cells.every(c => shots.has(c));
+
+function view(r, me) {
+  const p = r.players[me], o = r.players[1 - me], over = r.phase === 'over';
+  const marks = (shooter, target) => shooter && target?.ships
+    ? Object.fromEntries([...shooter.shots].map(i => [i, target.ships.some(s => s.cells.includes(i)) ? 1 : 0])) : {};
+  const down = (target, shooter) => target?.ships && shooter ? target.ships.filter(s => sunk(s, shooter.shots)) : [];
+  return {
+    code: r.code, phase: r.phase, you: me, turn: r.turn, round: r.round, winner: r.winner, chat: r.chat, timer: r.timer,
+    left: r.deadline ? r.deadline - Date.now() : null,
+    players: r.players.map(x => ({ name: x.name, online: x.conns.size > 0, ready: !!x.ships, rematch: x.rematch, wins: x.wins, losses: x.losses })),
+    ships: p.ships, mine: marks(p, o), theirs: marks(o, p),
+    enemySunk: down(o, p), mySunk: down(p, o),
+    enemyShips: over ? o.ships : null // posições do adversário só saem daqui no fim
+  };
+}
+function push(r){r.players.forEach((p,i)=>{const v=view(r,i);p.conns.forEach(f=>f(v))});
+  put('localStorage','abus-room-'+r.code,JSON.stringify(r,(k,x)=>k==='conns'||k==='clock'?undefined:x instanceof Set?[...x]:x))}
+function arm(r) {
+  clearTimeout(r.clock); r.deadline = null;
+  if (r.phase !== 'play' || !r.timer) return;
+  r.deadline = Date.now() + r.timer * 1000;
+  r.clock = setTimeout(() => {
+    if (r.players.every(p => p.conns.size)) { sys(r, `Tempo esgotado para ${r.players[r.turn].name}.`); r.turn = 1 - r.turn; }
+    arm(r); push(r);
+  }, r.timer * 1000);
+}
+function place(list) {
+  if (!Array.isArray(list) || list.length !== SHIPS.length) return null;
+  const used = new Set();
+  const out = SHIPS.map(([name, size], n) => {
+    const { x, y, h } = list[n] || {};
+    if (![x, y].every(v => Number.isInteger(v) && v >= 0) || x + (h ? size : 1) > 10 || y + (h ? 1 : size) > 10) return null;
+    const cells = Array.from({ length: size }, (_, k) => (y + (h ? 0 : k)) * 10 + x + (h ? k : 0));
+    if (cells.some(c => used.has(c))) return null;
+    cells.forEach(c => used.add(c));
+    return { name, cells };
+  });
+  return out.includes(null) ? null : out;
+}
+function act(r, me, b) {
+  const p = r.players[me], o = r.players[1 - me];
+  if (b.type === 'chat') { const t = clean(b.text, 300); if (t) chat(r, me, t); }
+  else if (b.type === 'place') {
+    if (r.phase !== 'place' || p.ships) return 'Não é hora de posicionar.';
+    if (!(p.ships = place(b.ships))) return 'Posição de navios inválida.';
+    if (o.ships) { r.phase = 'play'; r.turn = rnd(2); sys(r, `Partida iniciada. ${r.players[r.turn].name} começa.`); arm(r); }
+  } else if (b.type === 'shot') {
+    const i = b.i;
+    if (r.phase !== 'play' || r.turn !== me) return 'Aguarde a sua vez.';
+    if (!Number.isInteger(i) || i < 0 || i > 99 || p.shots.has(i)) return 'Tiro inválido.';
+    p.shots.add(i);
+    const hit = o.ships.find(s => s.cells.includes(i));
+    if (hit && sunk(hit, p.shots)) sys(r, `${p.name} afundou: ${hit.name}.`);
+    if (o.ships.every(s => sunk(s, p.shots))) { r.phase = 'over'; r.winner = me; p.wins++; o.losses++; sys(r, `Fim de partida. ${p.name} venceu!`); }
+    else r.turn = 1 - me;
+    arm(r);
+  } else if (b.type === 'rematch') {
+    if (r.phase !== 'over') return 'A partida ainda não acabou.';
+    p.rematch = true;
+    if (o.rematch) {
+      r.players.forEach(x => { x.ships = null; x.shots = new Set(); x.rematch = false; });
+      r.phase = 'place'; r.winner = null; r.round++; sys(r, 'Revanche! Posicionem os navios.');
+    }
+  } else return 'Ação desconhecida.';
+}
+
+
+function apply(v){const before=S;S=v;online=true;deadline=S.left==null?null:Date.now()+S.left;
+  if(S.round!==round){round=S.round;draft=Array(5).fill(null);sel=0}
+  if(before&&before.players.length<2&&S.players.length===2&&document.hidden)document.title='Adversário entrou! - Battleship';
+  if(S.phase==='over')record();render()}
+function lost(t){online=false;$('status').textContent=t}
+function send(type,extra){
+  if(R){const e=act(R,0,{type,...extra});e?alert(e):push(R)}
+  else if(conn?.open)conn.send({type,...extra});else oops({})}
+function enter(){link=base+'?sala='+code;window.history.replaceState(null,'',link);$('home').classList.add('hide');$('game').classList.remove('hide')}
+function host(){enter();
+  peer=new Peer(peerId());
+  peer.on('connection',c=>{let authed=false,last=Date.now();const out=v=>c.open&&c.send(v);
+    const watch=setInterval(()=>{out({ping:1});if(Date.now()-last>15000)drop()},4000);
+    const drop=()=>{clearInterval(watch);c.close();if(R.players[1]?.conns.delete(out))push(R)};
+    c.on('close',drop);
+    c.on('data',m=>{last=Date.now();if(!m||m.ping)return;
+      if(m.type==='hello'){
+        if(R.players[1]&&R.players[1].token!==m.token)return out({error:'A sala já tem dois jogadores.',fatal:1});
+        if(!R.players[1]){R.players.push(player(m.name));R.phase='place';sys(R,R.players[1].name+' entrou na sala.')}
+        authed=true;R.players[1].conns.clear();R.players[1].conns.add(out);out({token:R.players[1].token});push(R)}
+      else if(authed){const e=act(R,1,m);e?out({error:e}):push(R)}})});
+  peer.on('disconnected',()=>setTimeout(()=>!peer.destroyed&&peer.reconnect(),3000));
+  peer.on('error',e=>{if(e.type==='unavailable-id'){peer.destroy();lost('Sala aberta em outra aba ou ainda reconectando…');setTimeout(host,4000)}else if(e.type==='network')lost('Sem conexão. Tentando de novo…')});
+  peer.on('open',()=>{online=true;render()});
+  R.players[0].conns.clear();R.players[0].conns.add(apply);arm(R);push(R)}
+function guest(name){enter();lost('Conectando ao anfitrião…');
+  const again=()=>{clearTimeout(retry);lost('Anfitrião fora do ar ou conexão perdida. Tentando de novo…');retry=setTimeout(dial,4000)};
+  const dial=()=>{if(peer.destroyed)return;if(peer.disconnected){peer.reconnect();return again()}
+    conn?.close();const c=conn=peer.connect(peerId(),{reliable:true});seen=Date.now();
+    c.on('open',()=>c.send({type:'hello',name,token:get('localStorage','abus-'+code)}));
+    c.on('data',m=>{seen=Date.now();if(m.state)return;if(m.token)put('localStorage','abus-'+code,m.token);
+      else if(m.error){alert(m.error);if(m.fatal)location.href=base}else if(m.phase)apply(m)});
+    c.on('close',()=>c===conn&&again())};
+  peer=new Peer();peer.on('open',dial);
+  peer.on('error',e=>{if(e.type==='peer-unavailable'||e.type==='network')again()});
+  setInterval(()=>{if(conn?.open){conn.send({ping:1});if(Date.now()-seen>15000){conn.close();again()}}},4000)}
+const myName=()=>{put('localStorage','abus-name',$('name').value);return $('name').value};
+
+const cellsOf=(i,x,y,h)=>(h?x:y)+SIZES[i]>10?null:Array.from({length:SIZES[i]},(_,k)=>(y+(h?0:k))*10+x+(h?k:0));
+const free=(c,i)=>c&&!draft.some((d,j)=>d&&j!==i&&d.cells.some(n=>c.includes(n)));
+function setShip(i,x,y,h){const c=cellsOf(i,x,y,h);if(free(c,i)){draft[i]={x,y,h,cells:c};return true}return false}
+function random(){draft=Array(5).fill(null);SIZES.forEach((_,i)=>{while(!setShip(i,Math.random()*10|0,Math.random()*10|0,Math.random()<.5));});render()}
+function clickMine(n){const at=draft.findIndex(d=>d?.cells.includes(n));
+  if(at>=0){draft[at]=null;sel=at}else if(setShip(sel,n%10,n/10|0,horiz)){const next=draft.indexOf(null);if(next>=0)sel=next}render()}
+
+function board(id,cls,can,click,label){const box=$(id);
+  if(!box.children.length)for(let n=0;n<100;n++)box.append(el('button',''));
+  [...box.children].forEach((b,n)=>{b.className=cls(n);b.disabled=!can(n);b.onclick=()=>click(n);b.ariaLabel=`${label} ${'ABCDEFGHIJ'[n%10]}${(n/10|0)+1} ${b.className}`})}
+function render(){
+  const me=S.players[S.you], op=S.players[1-S.you], placing=S.phase==='place'&&!me.ready, over=S.phase==='over';
+  const has=(list,n)=>list?.some(s=>s.cells.includes(n)), dot=p=>p?`${p.name} (${p.online?'conectado':'desconectado'})`:'Aguardando adversário';
+  $('room').textContent='Sala '+S.code;
+  $('score').textContent=`Placar: ${me.name} ${me.wins} x ${op?.wins??0} ${op?.name??'?'}`;
+  $('myTitle').textContent='Sua frota: '+dot(me);$('opTitle').textContent='Ataque: '+dot(op);
+  board('my',n=>has(S.mySunk,n)?'sunk':n in S.theirs?(S.theirs[n]?'hit':'miss'):(placing?has(draft.filter(Boolean),n):has(S.ships,n))?'ship':'',()=>placing,clickMine,'Sua casa');
+  board('op',n=>has(S.enemySunk,n)?'sunk':n in S.mine?(S.mine[n]?'hit':'miss'):has(S.enemyShips,n)?'ship':'',n=>S.phase==='play'&&S.turn===S.you&&!(n in S.mine),n=>send('shot',{i:n}),'Alvo');
+  const stats=m=>{const v=Object.values(m),h=v.filter(Boolean).length;return `Acertos: ${h}. Erros: ${v.length-h}.`};
+  $('opInfo').textContent=`${stats(S.mine)} Afundados: ${S.enemySunk.map(s=>s.name).join(', ')||'nenhum'}.`;
+  $('myInfo').textContent=`Adversário: ${stats(S.theirs)} Perdidos: ${S.mySunk.map(s=>s.name).join(', ')||'nenhum'}.`;
+  const tools=$('tools');tools.classList.toggle('hide',!placing&&!over);tools.replaceChildren();
+  const btn=(t,fn,cls,off)=>{const b=el('button',t,cls);b.onclick=fn;b.disabled=!!off;tools.append(b)};
+  if(placing){NAMES.forEach((n,i)=>btn(`${n} (${SIZES[i]})${draft[i]?' ✓':''}`,()=>{sel=i;render()},sel===i?'sel':''));
+    btn(horiz?'Horizontal':'Vertical',()=>{horiz=!horiz;render()});btn('Aleatório',random);
+    btn(draft.includes(null)?`Faltam ${draft.filter(d=>!d).length} navios`:'Pronto',()=>send('place',{ships:draft.map(({x,y,h})=>({x,y,h}))}),'go',draft.includes(null))}
+  if(over)btn(me.rematch?'Aguardando o adversário…':'Jogar de novo',()=>send('rematch'),'go',me.rematch);
+  const log=$('log');log.replaceChildren(...S.chat.map(m=>el('p',m.from==null?m.text:`${S.players[m.from].name}: ${m.text}`,m.from==null?'sys':'')));log.scrollTop=log.scrollHeight;
+  tick();
+}
+function tick(){if(!S||!online)return;
+  let t={wait:'Aguardando o segundo jogador. Envie o convite.',place:S.players[S.you].ready?'Frota pronta. Aguardando o adversário.':'Posicione seus navios. Toque em um navio para removê-lo.',
+    play:S.turn===S.you?'Sua vez: ataque!':`Vez de ${S.players[S.turn]?.name}.`,over:S.winner===S.you?'Você venceu!':'Você perdeu.'}[S.phase];
+  if(deadline&&S.phase==='play')t+=` ${Math.max(0,Math.ceil((deadline-Date.now())/1000))}s`;
+  if($('status').textContent!==t)$('status').textContent=t}
+setInterval(tick,500);
+
+const copy=t=>navigator.clipboard?navigator.clipboard.writeText(t).then(()=>alert('Link copiado.'),()=>prompt('Copie o link:',t)):prompt('Copie o link:',t);
+const invite='Vamos jogar Batalha Naval no Battleship?';
+$('copy').onclick=()=>copy(link);
+$('share').onclick=()=>navigator.share?navigator.share({title:'Battleship',text:invite,url:link}).catch(e=>e.name!=='AbortError'&&copy(link)):copy(link);
+$('short').onclick=()=>{const s=document.createElement('script');
+  window.abusShort=r=>{s.remove();if(r.shorturl){link=r.shorturl;copy(link)}else alert('O is.gd só encurta links de sites publicados na internet.')};
+  s.onerror=()=>oops({});s.src='https://is.gd/create.php?format=json&callback=abusShort&url='+encodeURIComponent(base+'?sala='+code);document.body.append(s)};
+$('new').onclick=()=>{if(S?.phase!=='play'||confirm('Sair da partida em andamento?'))location.href=base};
+$('create').onclick=()=>{code=Array.from({length:6},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[rnd(32)]).join('');
+  R={code,players:[player(myName())],phase:'wait',turn:0,round:1,winner:null,chat:[],timer:+$('timer').value};host()};
+$('join').onclick=()=>guest(myName());
+$('enter').onclick=()=>{const c=$('code').value.trim().toUpperCase();if(c)location.href=base+'?sala='+encodeURIComponent(c)};
+$('form').onsubmit=e=>{e.preventDefault();const text=$('say').value.trim();if(text){send('chat',{text});$('say').value=''}};
+document.onvisibilitychange=()=>{if(!document.hidden)document.title='Battleship - Batalha Naval'};
+
+$('name').value=get('localStorage','abus-name')||'';showHistory();
+if(typeof Peer==='undefined')$('intro').textContent='Não foi possível carregar o jogo. Verifique a internet e recarregue.';
+else if(code){const saved=get('localStorage','abus-room-'+code);
+  if(saved){R=JSON.parse(saved);R.players.forEach(p=>{p.shots=new Set(p.shots);p.conns=new Set()});host()}
+  else if(get('localStorage','abus-'+code))guest(get('localStorage','abus-name'));
+  else{$('newBox').classList.add('hide');$('join').classList.remove('hide');$('intro').textContent='Você foi chamado para uma batalha na sala '+code+'.'}}
+</script></body></html>
